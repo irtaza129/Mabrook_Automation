@@ -98,6 +98,19 @@ export class SignupPage {
     return text;
   }
 
+  /**
+   * Once the phone OTP is verified, signup shows two stacked SweetAlert2
+   * dialogs: "OTP verified successfully", then "Account Created Successfully"
+   * telling the user to check their email to activate the account. Dismiss the
+   * first, return the second's text, and dismiss it (which lands on /login).
+   */
+  async confirmAccountCreated(): Promise<string> {
+    await confirmDialog(this.page); // "OTP verified successfully"
+    const text = await waitForDialog(this.page, { hasText: 'Account Created' });
+    await confirmDialog(this.page);
+    return text;
+  }
+
   /** Full happy path: form -> OTP -> verified. */
   async register(user: NewUser, otpCode: string): Promise<void> {
     await this.fillForm(user);

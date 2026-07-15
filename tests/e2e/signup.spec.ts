@@ -2,6 +2,7 @@ import { test, expect } from '../fixtures';
 import { swal, waitForDialog } from '../../utils/dialogs';
 import { env } from '../../utils/env';
 import { newUser } from '../../pages/SignupPage';
+import { Yopmail } from '../../pages/Yopmail';
 
 test.beforeEach(async ({ signupPage }) => {
   await signupPage.goto();
@@ -22,6 +23,25 @@ test('registers a new account and verifies the OTP', async ({ page, signupPage }
   await expect(swal(page)).toContainText('verified successfully');
 
   await page.screenshot({ path: 'artifacts/registered.png' });
+});
+
+test('activates the account via the email verification link', async ({ page, signupPage, mailbox }) => {
+  const user = newUser();
+  await signupPage.register(user, env.testOtp);
+
+  const prompt = await signupPage.confirmAccountCreated();
+  expect(prompt).toContain('verify your address');
+
+  // Recover the activation link from the inbox and visit it in the app tab.
+  await mailbox.open(Yopmail.inboxOf(user.email));
+  const link = await mailbox.waitForActivationLink();
+  await page.goto(link, { waitUntil: 'domcontentloaded' });
+
+  // The API link redirects to the app's confirmation page.
+  await expect(page).toHaveURL(/mailverification\?isValid=true/);
+  await expect(page.getByText(/thank you for verifying your email/i)).toBeVisible();
+
+  await page.screenshot({ path: 'artifacts/email-verified.png' });
 });
 
 test('reports validation errors instead of submitting an empty form', async ({ page, signupPage }) => {
