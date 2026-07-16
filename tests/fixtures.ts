@@ -3,11 +3,15 @@ import { stubGeolocation } from '../utils/geolocation';
 import { LoginPage } from '../pages/LoginPage';
 import { SignupPage } from '../pages/SignupPage';
 import { Yopmail } from '../pages/Yopmail';
+import { KycPage } from '../pages/KycPage';
 
 interface Fixtures {
   loginPage: LoginPage;
   signupPage: SignupPage;
   mailbox: Yopmail;
+  kycPage: KycPage;
+  /** A second tab for reading Yopmail (different origin from the app). */
+  mailPage: import('@playwright/test').Page;
 }
 
 export const test = base.extend<Fixtures>({
@@ -26,12 +30,20 @@ export const test = base.extend<Fixtures>({
     await use(new SignupPage(page));
   },
 
-  // Reads Yopmail on its own tab, so the app page keeps its verified session.
-  mailbox: async ({ context }, use) => {
-    const mailPage = await context.newPage();
+  // A separate tab for Yopmail, so the app page keeps its session.
+  mailPage: async ({ context }, use) => {
+    const page = await context.newPage();
+    await use(page);
+    await page.close();
+  },
+
+  mailbox: async ({ mailPage }, use) => {
     await use(new Yopmail(mailPage));
-    await mailPage.close();
+  },
+
+  kycPage: async ({ page }, use) => {
+    await use(new KycPage(page));
   },
 });
 
-export { expect };
+export { expect }; // export for test cases

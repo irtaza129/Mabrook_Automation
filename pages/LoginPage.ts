@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { waitForDialog, confirmDialog } from '../utils/dialogs';
+import { waitForDialog, confirmDialog, appears } from '../utils/dialogs';
 import { waitForTurnstile } from '../utils/turnstile';
 import { OtpModal } from './OtpModal';
 
@@ -10,6 +10,7 @@ export class LoginPage {
   readonly submit: Locator;
   readonly recoverPassword: Locator;
   readonly createAccount: Locator;
+  readonly smsChannel: Locator;
 
   constructor(private readonly page: Page) {
     this.otp = new OtpModal(page);
@@ -18,6 +19,7 @@ export class LoginPage {
     this.submit = page.locator('button.submitBtn', { hasText: 'Log In' });
     this.recoverPassword = page.getByRole('link', { name: 'Recover password' });
     this.createAccount = page.getByRole('link', { name: 'Create Account' });
+    this.smsChannel = page.locator('button.option-item', { hasText: 'Send code by SMS' });
   }
 
   async goto(): Promise<void> {
@@ -37,6 +39,18 @@ export class LoginPage {
   }
 
   /**
+   * A brand-new account has no delivery channel set (the login API reports
+   * `otp_channel: ""`), so the app asks how to send the code before it sends
+   * one. Established accounts already have a channel and skip this entirely.
+   */
+  async chooseOtpChannelIfAsked(): Promise<boolean> {
+    if (!(await appears(this.smsChannel, 15_000))) return false;
+    await this.smsChannel.click();
+    await this.page.locator('.modal.show button', { hasText: 'Confirm' }).click();
+    return true;
+  }
+
+  /**
    * Submitting sends an OTP and stacks two dialogs: an "OTP Sent" toast on top
    * of the OTP modal. The toast has to be cleared to reach the modal.
    */
@@ -46,10 +60,11 @@ export class LoginPage {
     return text;
   }
 
-  /** Full happy path: credentials -> OTP -> verified. */
+  /** Full happy path: credentials -> (channel) -> OTP -> verified. */
   async login(email: string, password: string, otpCode: string): Promise<void> {
     await this.fillCredentials(email, password);
     await this.submitCredentials();
+    await this.chooseOtpChannelIfAsked();
     await this.dismissOtpSentToast();
     await this.otp.verifyWith(otpCode);
   }

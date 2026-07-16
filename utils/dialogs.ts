@@ -6,6 +6,22 @@ import type { Locator, Page } from '@playwright/test';
 /** The SweetAlert2 dialog currently on screen, if any. */
 export const swal = (page: Page): Locator => page.locator('.swal2-popup');
 
+/**
+ * Does this element turn up within `timeout`?
+ *
+ * locator.isVisible() answers immediately and ignores any timeout, so it says
+ * "no" to anything that has not rendered *yet* - which is most of this app's
+ * dialogs. Only waitFor() actually waits, so optional UI must be probed here.
+ */
+export async function appears(locator: Locator, timeout = 10_000): Promise<boolean> {
+  try {
+    await locator.waitFor({ state: 'visible', timeout });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Wait for a SweetAlert2 dialog and return its text. */
 export async function waitForDialog(
   page: Page,
