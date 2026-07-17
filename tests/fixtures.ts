@@ -4,6 +4,8 @@ import { LoginPage } from '../pages/LoginPage';
 import { SignupPage } from '../pages/SignupPage';
 import { Yopmail } from '../pages/Yopmail';
 import { KycPage } from '../pages/KycPage';
+import { IssuerDashboardPage } from '../pages/IssuerDashboardPage';
+import { CreateProjectPage } from '../pages/CreateProjectPage';
 
 interface Fixtures {
   loginPage: LoginPage;
@@ -12,6 +14,8 @@ interface Fixtures {
   kycPage: KycPage;
   /** A second tab for reading Yopmail (different origin from the app). */
   mailPage: import('@playwright/test').Page;
+  issuerDashboard: IssuerDashboardPage;
+  createProject: CreateProjectPage;
 }
 
 export const test = base.extend<Fixtures>({
@@ -44,6 +48,14 @@ export const test = base.extend<Fixtures>({
   kycPage: async ({ page }, use) => {
     await use(new KycPage(page));
   },
+
+  issuerDashboard: async ({ page }, use) => {
+    await use(new IssuerDashboardPage(page));
+  },
+
+  createProject: async ({ page }, use) => {
+    await use(new CreateProjectPage(page));
+  },
 });
 
-export { expect }; // export for test cases
+export { expect };
