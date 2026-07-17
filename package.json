@@ -6,6 +6,8 @@
     "test": "playwright test",
     "test:login": "playwright test tests/e2e/login.spec.ts",
     "test:signup": "playwright test tests/e2e/signup.spec.ts",
+    "test:project": "playwright test tests/e2e/create-project.spec.ts",
+    "explore:login": "playwright test tests/e2e/login-then-explore.spec.ts",
     "test:headed": "playwright test --headed",
     "test:debug": "playwright test --debug",
     "typecheck": "tsc --noEmit",
