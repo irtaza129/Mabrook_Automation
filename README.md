@@ -1,8 +1,8 @@
 # Mabrook Automation
 
 End-to-end tests for the [Mabrook](https://development.almabrook.ca) platform, written with
-Playwright. The suite currently covers the authentication flows: login and signup, both of
-which end in an OTP challenge.
+Playwright. The suite covers the authentication flows (login and signup, both ending in an
+OTP challenge), KYC, and the issuer's Settings page.
 
 ## Setup
 
@@ -30,6 +30,8 @@ challenge — the tests do not read real email or SMS.
 
 ```bash
 npm test                 # the whole suite
+npm run test:app         # everything behind the login wall (fast, no captcha)
+npm run test:settings    # the Settings page only
 npm run test:login       # login flow only
 npm run test:signup      # signup flow only
 npm run test:debug       # step through with the Playwright inspector
@@ -41,6 +43,29 @@ To run a single test by name:
 ```bash
 npx playwright test -g "logs in with valid credentials"
 ```
+
+## Three projects, and why
+
+| Project | What it runs | Signed in? |
+| --- | --- | --- |
+| `setup` | `tests/auth.setup.ts` — logs in once, parks the session in `.auth/jawad.json` | becomes signed in |
+| `auth` | `login` / `signup` / `kyc` specs — these *are* the login flow | no, by design |
+| `app` | everything else (Settings, investor dashboard, …) | reuses the parked session |
+
+The suite's scarce resource is Cloudflare Turnstile (see below), and it only ever guards
+**login and OTP**. The session behind it is a plain `accessToken` in localStorage, so
+`storageState` carries it: a replayed session reaches the app with **no challenge at all**.
+That is why `app` specs never log in — `setup` does it once, they reuse it, and a full `app`
+run costs zero captchas and takes about a minute.
+
+`setup` re-checks the parked session before spending a login, so back-to-back runs while
+iterating on a spec cost nothing. Delete `.auth/` to force a fresh login.
+
+`.auth/` is git-ignored: it holds a live access token.
+
+`workers: 1` / `fullyParallel: false` are still pinned for the captcha rate, which only
+`auth` is subject to; `app` specs could be parallelised if they ever get slow enough to
+care.
 
 ### The suite runs headed, on purpose
 
@@ -105,21 +130,53 @@ is for.
 `locator.fill()` sets the values without driving that, which leaves Verify disabled, so
 `OtpModal.enterCode()` types with `page.keyboard` instead.
 
+**Settings renders read-only.** Every field on Personal Details is `disabled` until you click
+its own pencil button; filling one without unlocking it first fails on a disabled element.
+`SettingsPage.editField()` / `setField()` do the unlocking. The free-text areas (goals,
+achievement, bio) are the exception and start editable.
+
+**The Settings tabs are not buttons.** They are react-bootstrap `<Tabs>`, which render
+`<button role="tab">`. Their accessible role is `tab`, so `getByRole('button')` never matches
+and a click on one just times out — with no hint that the locator is the problem. Use
+`getByRole('tab')`, which is what `SettingsPage.openTab()` does.
+
+## Known defects the tests pin
+
+Both are the same shape: an outcome the server can name, escaping as a raw 500 with an
+internal error string the UI prints verbatim. Each is pinned by a test asserting **the
+defect**, paired with a `test.fixme` describing the fix. When a pinning test starts failing,
+the bug was fixed: delete it and enable its `fixme`.
+
+| Where | What happens |
+| --- | --- |
+| `/investor/dashboard` as an issuer | `/v2/users/investors/dashboard` and `/v2/users/investment-history/dashboard` answer **500** `{"message":"Internal Server Error"}`; the UI shows "Unable to load / Internal Server Error". Refusing an issuer is right; a 500 is not — this is a 403/404 with a reason. |
+| Saving Personal Details | `PUT /v2/users/{id}` **persists the change and then answers 500** with `kyc_ms error: Error 409: Level basic-kyb-level is read-only`. The user is told their save failed when it succeeded; the only way to learn otherwise is to reload. |
+
 ## Layout
 
 ```
 pages/           Page objects
-  LoginPage.js
-  SignupPage.js
-  OtpModal.js    Shared by both flows — the same modal appears after either submit
+  LoginPage.ts
+  SignupPage.ts
+  SettingsPage.ts  Tabs are role="tab"; fields unlock via a per-field pencil
+  KycPage.ts
+  Yopmail.ts
+  OtpModal.ts    Shared by login and signup — the same modal follows either submit
 tests/
-  fixtures.js    Extends Playwright's `test` with the geolocation stub and page objects
+  fixtures.ts    Extends Playwright's `test` with the geolocation stub and page objects
+  auth.setup.ts  Logs in once and parks the session for the `app` project
   e2e/
-    login.spec.js
-    signup.spec.js
+    login.spec.ts
+    signup.spec.ts
+    kyc.spec.ts
+    settings.spec.ts
+    investor-dashboard.spec.ts
 utils/
-  dialogs.js     SweetAlert2 + Turnstile helpers
-  geolocation.js
+  dialogs.ts     SweetAlert2 helpers
+  turnstile.ts   Waits for the captcha to issue its token
+  geolocation.ts
+  session.ts     Where the parked session lives
+  onboard.ts     Registers + activates + logs in a throwaway user (for KYC)
 ```
 
 Failures retain a trace, a screenshot and a video (see `test-results/`); open the last run's

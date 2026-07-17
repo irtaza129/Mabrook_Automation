@@ -1,5 +1,12 @@
 import { defineConfig } from '@playwright/test';
 import { env } from './utils/env';
+import { ISSUER_STATE } from './utils/session';
+
+/**
+ * The specs that drive the real login, and so must start signed out. Everything
+ * else runs on the session the `setup` project parks (see tests/auth.setup.ts).
+ */
+const AUTH_SPECS = /e2e\/(login|signup|kyc)\.spec\.ts/;
 
 export default defineConfig({
   testDir: './tests',
@@ -43,5 +50,21 @@ export default defineConfig({
     video: 'retain-on-failure',
   },
 
-  projects: [{ name: 'chromium', use: { browserName: 'chromium' } }],
+  projects: [
+    // Signs in once and parks the session for `app` to reuse.
+    { name: 'setup', testMatch: /auth\.setup\.ts/ },
+
+    // The captcha-guarded flows: these log in for real, so no stored session.
+    { name: 'auth', testMatch: AUTH_SPECS },
+
+    // Everything behind the login wall. A replayed session costs no Turnstile
+    // challenge, so these are free to run as often as needed.
+    {
+      name: 'app',
+      testMatch: /e2e\/.*\.spec\.ts/,
+      testIgnore: AUTH_SPECS,
+      dependencies: ['setup'],
+      use: { storageState: ISSUER_STATE },
+    },
+  ],
 });

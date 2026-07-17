@@ -1,5 +1,7 @@
 node_modules/
 .env
+# Parked login sessions - these hold live access tokens.
+.auth/
 .scratch/
 test-results/
 playwright-report/

@@ -4,6 +4,8 @@
   "description": "",
   "scripts": {
     "test": "playwright test",
+    "test:app": "playwright test --project=app",
+    "test:settings": "playwright test --project=app tests/e2e/settings.spec.ts",
     "test:login": "playwright test tests/e2e/login.spec.ts",
     "test:signup": "playwright test tests/e2e/signup.spec.ts",
     "test:project": "playwright test tests/e2e/create-project.spec.ts",

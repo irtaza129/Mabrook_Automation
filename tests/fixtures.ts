@@ -6,12 +6,14 @@ import { Yopmail } from '../pages/Yopmail';
 import { KycPage } from '../pages/KycPage';
 import { IssuerDashboardPage } from '../pages/IssuerDashboardPage';
 import { CreateProjectPage } from '../pages/CreateProjectPage';
+import { SettingsPage } from '../pages/SettingsPage';
 
 interface Fixtures {
   loginPage: LoginPage;
   signupPage: SignupPage;
   mailbox: Yopmail;
   kycPage: KycPage;
+  settingsPage: SettingsPage;
   /** A second tab for reading Yopmail (different origin from the app). */
   mailPage: import('@playwright/test').Page;
   issuerDashboard: IssuerDashboardPage;
@@ -55,6 +57,10 @@ export const test = base.extend<Fixtures>({
 
   createProject: async ({ page }, use) => {
     await use(new CreateProjectPage(page));
+  },
+
+  settingsPage: async ({ page }, use) => {
+    await use(new SettingsPage(page));
   },
 });
 
