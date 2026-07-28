@@ -7,10 +7,12 @@ import { KycPage } from '../pages/KycPage';
 import { IssuerDashboardPage } from '../pages/IssuerDashboardPage';
 import { CreateProjectPage } from '../pages/CreateProjectPage';
 import { SettingsPage } from '../pages/SettingsPage';
+import { RecoverPasswordPage } from '../pages/RecoverPasswordPage';
 
 interface Fixtures {
   loginPage: LoginPage;
   signupPage: SignupPage;
+  recoverPage: RecoverPasswordPage;
   mailbox: Yopmail;
   kycPage: KycPage;
   settingsPage: SettingsPage;
@@ -34,6 +36,10 @@ export const test = base.extend<Fixtures>({
 
   signupPage: async ({ page }, use) => {
     await use(new SignupPage(page));
+  },
+
+  recoverPage: async ({ page }, use) => {
+    await use(new RecoverPasswordPage(page));
   },
 
   // A separate tab for Yopmail, so the app page keeps its session.

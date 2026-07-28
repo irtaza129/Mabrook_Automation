@@ -1,4 +1,4 @@
-import type { Locator, Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { appears, confirmDialog, swal, waitForDialog } from '../utils/dialogs';
 
 export type RegistrationCategory = 'Issuer' | 'Investor';
@@ -27,6 +27,61 @@ export const businessInfo = (overrides: Partial<BusinessInfo> = {}): BusinessInf
   country: 'Canada',
   ...overrides,
 });
+
+/**
+ * The investor questionnaire's first step.
+ *
+ * Name, email and phone arrive pre-filled from the account and render
+ * `disabled` - they are identity, fixed at signup - so they are deliberately
+ * absent here. Only the fields the form actually leaves editable are modelled.
+ */
+export interface InvestorBasicInfo {
+  title: string;
+  citizenship: string;
+  province: string;
+  city: string;
+  streetNumber: string;
+  streetName: string;
+  postalCode: string;
+  dateOfBirth: string;
+}
+
+export const investorBasicInfo = (overrides: Partial<InvestorBasicInfo> = {}): InvestorBasicInfo => ({
+  title: 'Mr.',
+  citizenship: 'Canada',
+  province: 'Ontario',
+  city: 'Toronto',
+  streetNumber: '130',
+  streetName: 'Queens Quay East',
+  postalCode: 'M5A0P6',
+  dateOfBirth: '01/01/1990',
+  ...overrides,
+});
+
+/**
+ * The steps of the investor questionnaire, in order.
+ *
+ * Taken from the app's own wizard definition. Each step carries
+ * `enabled: progress.stepCompleted >= n`, so the stepper is gated on progress
+ * recorded server-side: a step cannot be opened until the one before it has
+ * actually been saved. That is why these have to be driven in order, and why
+ * `investorStep()` below is a useful assertion - a step turning from disabled
+ * to enabled is the app confirming the previous one landed.
+ *
+ * Company investors get a different, shorter wizard (Company Basic Information
+ * and Board Members & Directors Validation in place of steps 2, 4 and 5).
+ */
+export const INVESTOR_STEPS = [
+  'Basic Information',
+  'Marital Status',
+  'Nominee Information',
+  'Income Details',
+  'Investor Profile',
+  'User Declaration',
+  'Paperwork',
+] as const;
+
+export type InvestorStep = (typeof INVESTOR_STEPS)[number];
 
 /**
  * The KYC journey, entered from the profile dropdown and run at /pre_kyc.
@@ -194,6 +249,116 @@ export class KycPage {
       errors.length
         ? `Business Information did not submit; validation errors: ${errors.join(' | ')}`
         : 'Business Information produced neither a dialog nor a validation error',
+    );
+  }
+
+  // ---------------------------------------------------------------------
+  // The investor questionnaire (see INVESTOR_STEPS)
+  // ---------------------------------------------------------------------
+
+  /**
+   * A step in the questionnaire's left-hand stepper.
+   *
+   * These render as buttons that are `disabled` until the server records the
+   * previous step as complete, which makes them the honest check that a step
+   * saved - better than a success toast, which is transient.
+   */
+  investorStep(label: InvestorStep): Locator {
+    return this.page.getByRole('button', { name: label, exact: true });
+  }
+
+  /** The questionnaire's own Next; unlike the business form's, it has no id. */
+  get investorNext(): Locator {
+    return this.page.getByRole('button', { name: 'Next', exact: true });
+  }
+
+  /**
+   * Step 1, Basic Information.
+   *
+   * The address and citizenship controls are react-selects with stable ids on
+   * this form (unlike the business form's, which are addressed by DOM order).
+   * The date of birth opens a datepicker that overlays the fields below it, so
+   * it is typed and then dismissed with Escape.
+   */
+  async fillInvestorBasicInformation(info: InvestorBasicInfo): Promise<void> {
+    await this.page.locator('#kyc-field-title').waitFor({ state: 'visible' });
+    await this.selectTitle(info.title);
+
+    await this.selectKycOption('kyc-field-country', info.citizenship);
+    await this.selectKycOption('kyc-field-province', info.province);
+    await this.selectKycOption('kyc-field-city', info.city);
+
+    await this.page.fill('#kyc-street-number', info.streetNumber);
+    await this.page.fill('#kyc-street-name', info.streetName);
+    await this.page.fill('#kyc-postal-code', info.postalCode);
+
+    // The country calling code and phone number are carried over from the
+    // account and rendered read-only, so there is nothing to choose here.
+
+    await this.page.fill('#kyc-dob', info.dateOfBirth);
+    await this.page.keyboard.press('Escape');
+
+    // Declarations: not US tax liable, and not a PEP / insider / informed person.
+    await this.page.locator('#tax').check();
+    await this.page.locator('#pep-option2').check();
+    await this.page.locator('#cOption2').check();
+    await this.page.locator('#mOption2').check();
+  }
+
+  /**
+   * Pick the Title, by resolving the option's real `value` from its text.
+   *
+   * Neither shortcut works here: `selectOption('Mr.')` matches on value, and
+   * the values are not the visible text; `{ label: 'Mr.' }` needs an exact
+   * match and the labels carry surrounding whitespace. Both select nothing at
+   * all, and the only symptom is "Title is required" from the save two steps
+   * later - so resolve the value and assert it took.
+   */
+  private async selectTitle(title: string): Promise<void> {
+    const select = this.page.locator('#kyc-field-title');
+    const value = await select
+      .locator('option')
+      .filter({ hasText: title })
+      .first()
+      .getAttribute('value');
+
+    if (!value) throw new Error(`the Title dropdown has no option matching "${title}"`);
+
+    await select.selectOption(value);
+    await expect(select).toHaveValue(value);
+  }
+
+  /** A react-select on the questionnaire, addressed by its own id. */
+  private async selectKycOption(id: string, value: string): Promise<void> {
+    const input = this.page.locator(`#${id}`);
+    await input.click();
+    await input.fill(value);
+    const option = this.page.locator('.kyc-rs__option, [class*="__option"]').first();
+    await option.waitFor({ state: 'visible' });
+    await option.click();
+  }
+
+  /**
+   * Advance the questionnaire, returning the dialog the save raises.
+   *
+   * Throws rather than returning silently when nothing happens: a Next that
+   * neither saves nor complains is the failure mode this form actually has, and
+   * a bare timeout further down the test would not name it.
+   */
+  async submitInvestorStep(): Promise<string> {
+    await this.investorNext.click();
+
+    if (await appears(swal(this.page), 30_000)) {
+      const text = (await swal(this.page).innerText()).trim();
+      await confirmDialog(this.page);
+      return text;
+    }
+
+    const errors = await this.validationErrors();
+    throw new Error(
+      errors.length
+        ? `the step did not submit; validation errors: ${errors.join(' | ')}`
+        : 'the step produced neither a dialog nor a validation error',
     );
   }
 

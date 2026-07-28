@@ -4,15 +4,25 @@ import type { Page } from '@playwright/test';
  * Cloudflare Turnstile guards the login form and the OTP dialog: the submit
  * button stays disabled until the widget writes a token into its hidden input.
  *
- * We use the real widget rather than stubbing it. A stub is not an option:
- * while the login endpoint accepts a fake token, the OTP verify endpoint
- * validates it server-side and answers "Captcha verification failed", so a
- * mocked token cannot complete the flow.
+ * The dev environment now serves Turnstile's always-passes TEST sitekey. The
+ * widget resolves to the literal `XXXX.DUMMY.TOKEN.XXX` in ~130ms, identically
+ * headless and headed, and cannot escalate to an interactive challenge. So this
+ * wait is fast and reliable, and the suite no longer has to run headed or pace
+ * itself to avoid burning a captcha budget.
  *
- * The real widget passes silently in a headed browser, which is why the suite
- * runs headed - Turnstile never issues a token to a headless one. If Cloudflare
- * decides a client looks automated it falls back to an interactive checkbox
- * sealed inside a closed shadow root, which nothing can click.
+ * Two things are still true and worth keeping:
+ *
+ * 1. **Do not stub the widget.** The login endpoint would accept a fake token,
+ *    but the OTP verify endpoint validates server-side and answers "Captcha
+ *    verification failed". Even a dummy token has to come from the real widget.
+ * 2. **This wait still has to happen.** The token arrives asynchronously, so the
+ *    guarded button is briefly disabled even with the test key. Clicking without
+ *    waiting races it.
+ *
+ * If this suite is ever pointed at staging or production, the real sitekey
+ * applies again: headed becomes mandatory, tokens take seconds rather than
+ * milliseconds, and a burst of submits from one IP provokes an interactive
+ * challenge sealed in a closed shadow root that nothing can click.
  */
 const TOKEN_INPUT = 'input[name="cf-turnstile-response"]';
 
@@ -40,9 +50,10 @@ export async function waitForTurnstile(
   } catch (cause) {
     throw new Error(
       `Turnstile issued no token within ${timeout}ms${scope ? ` (scope: ${scope})` : ''}. ` +
-        'Cloudflare is most likely serving an interactive challenge, which cannot be ' +
-        'automated. Re-run; if it persists, the dev environment needs a Turnstile ' +
-        'test sitekey/secret so the widget always passes.',
+        'The dev environment serves the always-passes test sitekey, which resolves in ' +
+        'about 130ms, so this is not the old "Cloudflare escalated to an interactive ' +
+        'challenge" failure. Check that the run is still pointed at the dev environment ' +
+        '(BASE_URL) and that the test sitekey is still configured there.',
       { cause },
     );
   }

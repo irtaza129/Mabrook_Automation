@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { waitForDialog, confirmDialog } from '../utils/dialogs';
+import { waitForDialog, confirmDialog, appears, swal } from '../utils/dialogs';
 import { waitForTurnstile } from '../utils/turnstile';
 import { OtpModal } from './OtpModal';
 
@@ -93,7 +93,15 @@ export class SignupPage {
 
   /** Submitting sends an OTP and stacks the "OTP sent" toast over the OTP modal. */
   async dismissOtpSentToast(): Promise<string> {
-    const text = await waitForDialog(this.page, { hasText: 'OTP' });
+    // Any dialog, not just the OTP one - see LoginPage.dismissOtpSentToast. A
+    // registration that is refused (duplicate email, a backend fault) says so
+    // here, and filtering it out turns a clear message into a bare timeout.
+    const text = await waitForDialog(this.page);
+
+    if (!/OTP/i.test(text)) {
+      throw new Error(`signup did not send an OTP. The app said: ${text.replace(/\n/g, ' | ')}`);
+    }
+
     await confirmDialog(this.page);
     return text;
   }
@@ -105,9 +113,31 @@ export class SignupPage {
    * first, return the second's text, and dismiss it (which lands on /login).
    */
   async confirmAccountCreated(): Promise<string> {
-    await confirmDialog(this.page); // "OTP verified successfully"
+    const created = this.page.locator('.swal2-popup', { hasText: 'Account Created' });
+
+    // Do not dismiss blindly. SweetAlert2 reuses the same `.swal2-popup` node
+    // for both dialogs, so `confirmDialog`'s "wait until no popup is visible"
+    // never comes true here - the node goes hide -> show as the second dialog
+    // replaces the first, and the wait times out on a flow that is working.
+    //
+    // Which dialog is on top also varies: when the "OTP verified successfully"
+    // toast is skipped or already gone, "Account Created" is showing straight
+    // away and dismissing first would throw away the very thing we came for.
+    if (!(await appears(created, 3_000))) {
+      await this.page.locator('button.swal2-confirm').click().catch(() => {});
+    }
+
     const text = await waitForDialog(this.page, { hasText: 'Account Created' });
-    await confirmDialog(this.page);
+
+    // Read first, dismiss best-effort. SweetAlert2 keeps OK `disabled` through
+    // the open animation, and this particular dialog also closes itself on the
+    // way to /login - so the click races a button that is briefly unclickable
+    // and then detached. Either way the outcome we need is "no dialog left",
+    // which is what the wait below actually checks; the click is only there to
+    // hurry it along when the dialog is waiting on us.
+    await confirmDialog(this.page).catch(() => {});
+    await swal(this.page).waitFor({ state: 'hidden', timeout: 15_000 }).catch(() => {});
+
     return text;
   }
 

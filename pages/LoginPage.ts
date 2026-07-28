@@ -55,7 +55,18 @@ export class LoginPage {
    * of the OTP modal. The toast has to be cleared to reach the modal.
    */
   async dismissOtpSentToast(): Promise<string> {
-    const text = await waitForDialog(this.page, { hasText: 'OTP' });
+    // Wait for whatever dialog the submit raised, not only the happy one.
+    // Filtering for 'OTP' makes a failed login invisible: the app puts "Login
+    // failed. Try again / Failed to fetch" on screen immediately, and this
+    // would ignore it, time out 30s later, and report that the OTP dialog
+    // never appeared - naming the symptom and hiding the cause that was
+    // sitting right there.
+    const text = await waitForDialog(this.page);
+
+    if (!/OTP/i.test(text)) {
+      throw new Error(`login did not send an OTP. The app said: ${text.replace(/\n/g, ' | ')}`);
+    }
+
     await confirmDialog(this.page);
     return text;
   }

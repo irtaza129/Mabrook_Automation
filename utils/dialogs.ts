@@ -38,13 +38,6 @@ export async function confirmDialog(page: Page, { timeout = 15_000 } = {}): Prom
   await swal(page).waitFor({ state: 'hidden', timeout });
 }
 
-/** Dismiss via the X / "Close this dialog" control when present. */
-export async function closeDialog(page: Page, { timeout = 15_000 } = {}): Promise<void> {
-  const close = page.getByRole('button', { name: 'Close this dialog' });
-  await close.click();
-  await swal(page).waitFor({ state: 'hidden', timeout }).catch(() => {});
-}
-
 /**
  * If a SweetAlert is up, prefer OK; otherwise try the close (X) button.
  * No-ops when nothing is visible — useful after Save / Next in the wizard.
@@ -77,22 +70,6 @@ export async function dismissDialogIfPresent(page: Page): Promise<void> {
 }
 
 /**
- * Wait briefly for a SweetAlert (e.g. after Save), then click OK.
- * Keep timeout short so missing dialogs don't stall the wizard.
- */
-export async function dismissBlockingDialog(
-  page: Page,
-  { timeout = 2_500 }: { timeout?: number } = {},
-): Promise<void> {
-  const appeared = await swal(page)
-    .waitFor({ state: 'visible', timeout })
-    .then(() => true)
-    .catch(() => false);
-  if (!appeared) return;
-  await dismissDialogIfPresent(page);
-}
-
-/**
  * Dismiss any optional dashboard alert (Server Error, Warning, welcome toast).
  * No-op when nothing appears — safe even if the backend bug is fixed later.
  */
@@ -100,34 +77,43 @@ export async function dismissOptionalDashboardDialogs(
   page: Page,
   { settleMs = 3_000 }: { settleMs?: number } = {},
 ): Promise<void> {
-  const deadline = Date.now() + settleMs;
-  while (Date.now() < deadline) {
-    if (await swal(page).isVisible().catch(() => false)) {
-      await dismissDialogIfPresent(page);
-      continue;
-    }
-    await page.waitForTimeout(150);
-  }
-  await dismissDialogIfPresent(page);
+  // Same operation as clearSuccessModals, with a shorter default settle: keep
+  // clicking OK until nothing is left on screen. Kept as its own name because
+  // the call sites read differently - this one is "whatever the dashboard threw
+  // at us", that one is "the save dialog we are expecting".
+  await clearSuccessModals(page, { settleMs });
 }
 
 /**
  * Success modals (e.g. "Project overview saved.") often appear *after* the
- * stepper already advanced. Poll for a few seconds and keep clicking OK
- * until the page is clear.
+ * stepper already advanced. Keep clicking OK until the page stays clear.
+ *
+ * `settleMs` is a ceiling, not a duration: the loop returns as soon as nothing
+ * has appeared for `quietMs`. It used to poll to the deadline unconditionally,
+ * which meant every call cost its full budget even on a page that was already
+ * clear - and the create-project wizard makes ~20 of these calls per run.
  */
 export async function clearSuccessModals(
   page: Page,
-  { settleMs = 6_000 }: { settleMs?: number } = {},
+  { settleMs = 6_000, quietMs = 1_200 }: { settleMs?: number; quietMs?: number } = {},
 ): Promise<void> {
   const deadline = Date.now() + settleMs;
+  let quietSince = Date.now();
+
   while (Date.now() < deadline) {
     if (await swal(page).isVisible().catch(() => false)) {
       await dismissDialogIfPresent(page);
+      // A dialog just went away; another may be queued behind it, so restart
+      // the quiet window rather than leaving on the next pass.
+      quietSince = Date.now();
       continue;
     }
+    // Nothing on screen. Late arrivals are the whole reason this polls, so
+    // hold the window open for them - but once it passes, stop waiting.
+    if (Date.now() - quietSince >= quietMs) break;
     await page.waitForTimeout(150);
   }
+
   await dismissDialogIfPresent(page);
 }
 
@@ -152,8 +138,17 @@ export async function confirmSuccessDialog(
   await clearSuccessModals(page, { settleMs: 3_000 });
 }
 
-/** Block until no SweetAlert is covering the page. */
+/**
+ * Block until no SweetAlert is covering the page.
+ *
+ * The question is "is something in the way right now", not "might something
+ * turn up" - that is `clearSuccessModals`, and every call site here is already
+ * preceded by one. So a clear page returns immediately instead of paying a
+ * settle window it has no use for.
+ */
 export async function waitForNoDialog(page: Page, { timeout = 5_000 } = {}): Promise<void> {
+  if (!(await swal(page).isVisible().catch(() => false))) return;
+
   await clearSuccessModals(page, { settleMs: Math.min(timeout, 3_000) });
   await swal(page).waitFor({ state: 'hidden', timeout }).catch(() => {});
   await dismissDialogIfPresent(page);

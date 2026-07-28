@@ -14,7 +14,13 @@ export class OtpModal {
   readonly tryAnotherWay: Locator;
 
   constructor(private readonly page: Page) {
-    this.modal = page.locator('.modal.show');
+    // Identified by the code boxes it contains, not by `.modal.show` alone:
+    // that matches any Bootstrap modal on the page, including the geolocation
+    // prompt and the offline modal (see utils/connectivity.ts, which stacks two
+    // of them). Matching those would either resolve to the wrong dialog or trip
+    // strict mode, and `expect(otp.modal).toBeHidden()` in login.spec would
+    // fail on a dialog that has nothing to do with OTP.
+    this.modal = page.locator('.modal.show').filter({ has: page.locator('#num1') });
     this.firstBox = page.locator('#num1');
     this.verify = this.modal.getByRole('button', { name: 'Verify', exact: true });
     this.resend = this.modal.getByRole('button', { name: /^Resend/ });

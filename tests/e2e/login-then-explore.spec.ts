@@ -13,6 +13,16 @@ import { env } from '../../utils/env';
  * when you are done exploring (that ends the run).
  */
 test('login then explore manually', async ({ page, loginPage }) => {
+  /**
+   * A tool, not a test - it ends in `page.pause()`, which blocks until someone
+   * clicks Resume in the Inspector.
+   *
+   * It matches the `app` project's testMatch, so without this guard a plain
+   * `npm test` collects it and hangs forever waiting for a human. Skipped
+   * unless `npm run explore:login` asks for it by setting EXPLORE.
+   */
+  test.skip(!process.env.EXPLORE, 'manual tool — run it with `npm run explore:login`');
+
   // Stay open while you explore; Inspector Resume ends the run.
   test.setTimeout(0);
 

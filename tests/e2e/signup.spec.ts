@@ -20,7 +20,14 @@ test('registers a new account and verifies the OTP', async ({ page, signupPage }
   await expect(signupPage.otp.verify).toBeEnabled();
   await signupPage.otp.submit();
 
-  await expect(swal(page)).toContainText('verified successfully');
+  // The "OTP verified successfully" toast is the first of two stacked dialogs
+  // and is transient - it can be replaced by the second before it is read. The
+  // "Account Created" dialog behind it is the durable outcome, and it is the
+  // one that actually proves the OTP was accepted: it is only shown once the
+  // account exists. waitForDialog filters by text, so stacking order does not
+  // matter here.
+  const created = await waitForDialog(page, { hasText: 'Account Created' });
+  expect(created).toContain('Account Created');
 
   await page.screenshot({ path: 'artifacts/registered.png' });
 });

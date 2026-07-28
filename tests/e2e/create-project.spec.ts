@@ -1,10 +1,18 @@
 import { test, expect } from '../fixtures';
-import { loginAsIssuer } from '../../utils/auth';
-import { defaultProjectBasics, publishProject } from './create-project.helpers';
+import { publishProject } from './create-project.helpers';
 
 test.describe('Project creation', () => {
-  test.beforeEach(async ({ page, loginPage }) => {
-    await loginAsIssuer(page, loginPage);
+  /**
+   * These run on the session parked by `setup`, so they start signed in and
+   * only need to be put on a page.
+   *
+   * They used to log in from scratch here, which predated tests/auth.setup.ts:
+   * that meant four real logins to reach a state the `app` project was already
+   * handing them via storageState. Back when Turnstile was live that was also
+   * the burst Cloudflare escalated on; now it is merely waste.
+   */
+  test.beforeEach(async ({ page }) => {
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
   });
 
   test('reaches project management after login', async ({ issuerDashboard, page }) => {

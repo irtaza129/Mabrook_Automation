@@ -1,12 +1,14 @@
+import type { Page } from '@playwright/test';
 import { test, expect } from '../fixtures';
+import type { SettingsPage } from '../../pages/SettingsPage';
 import { swal, confirmDialog, appears } from '../../utils/dialogs';
 import { env } from '../../utils/env';
 
 /**
  * /settings for the issuer account.
  *
- * These run on the session parked by the `setup` project, so nothing here
- * spends a Turnstile challenge - see tests/auth.setup.ts.
+ * These run on the session parked by the `setup` project, so nothing here has
+ * to drive a login - see tests/auth.setup.ts.
  */
 test.describe('Settings', () => {
   test.beforeEach(async ({ settingsPage }) => {
@@ -92,37 +94,67 @@ test.describe('Settings', () => {
 
     const original = await settingsPage.valueOf('streetNumberInput');
     const updated = String(Date.now()).slice(-5);
-    await settingsPage.setField('streetNumberInput', updated);
-    await settingsPage.submit();
 
-    const response = await save;
-    expect(
-      response.status(),
-      'PUT /v2/users/{id} no longer answers 500 - if this is the fix, delete this test ' +
-        'and enable "the fix" below.',
-    ).toBe(500);
-    expect(await response.text()).toContain('kyc_ms error: Error 409');
+    try {
+      await settingsPage.setField('streetNumberInput', updated);
+      await settingsPage.submit();
 
-    // The raw upstream message, straight through to the user.
-    await expect(swal(page)).toContainText('kyc_ms error');
-    await expect(swal(page)).toContainText('basic-kyb-level is read-only');
-    await confirmDialog(page);
+      const response = await save;
+      expect(
+        response.status(),
+        'PUT /v2/users/{id} no longer answers 500 - if this is the fix, delete this test ' +
+          'and enable "the fix" below.',
+      ).toBe(500);
+      expect(await response.text()).toContain('kyc_ms error: Error 409');
 
-    // ...and yet the value is committed. This is the damaging half: the report
-    // and the database disagree.
-    await settingsPage.goto();
-    await expect(
-      settingsPage.field('streetNumberInput'),
-      'the write was reported as a failure but persisted anyway',
-    ).toHaveValue(updated);
+      // The raw upstream message, straight through to the user.
+      await expect(swal(page)).toContainText('kyc_ms error');
+      await expect(swal(page)).toContainText('basic-kyb-level is read-only');
+      await confirmDialog(page);
 
-    // Put the shared account back the way we found it.
-    await settingsPage.setField('streetNumberInput', original);
-    await settingsPage.submit();
-    if (await appears(swal(page), 10_000)) await confirmDialog(page);
-    await settingsPage.goto();
-    await expect(settingsPage.field('streetNumberInput')).toHaveValue(original);
+      // ...and yet the value is committed. This is the damaging half: the report
+      // and the database disagree.
+      await settingsPage.goto();
+      await expect(
+        settingsPage.field('streetNumberInput'),
+        'the write was reported as a failure but persisted anyway',
+      ).toHaveValue(updated);
+    } finally {
+      // Put the shared account back the way we found it.
+      //
+      // In `finally` because this test writes to the only issuer account the
+      // suite has, and `app` retries twice. Restoring on the success path alone
+      // meant any failure above left the field holding a timestamp - which the
+      // next run would read as `original` and then faithfully restore to, so the
+      // account drifted a little further every time this test broke.
+      await restore(page, settingsPage, original);
+    }
   });
+
+  /**
+   * Undo the write above, reporting softly.
+   *
+   * Soft, because this runs in a `finally`: a throw here would replace whatever
+   * actually failed in the test body with a confusing cleanup error. A soft
+   * failure still turns the test red, but keeps the original cause visible.
+   */
+  async function restore(page: Page, settingsPage: SettingsPage, original: string): Promise<void> {
+    try {
+      await settingsPage.setField('streetNumberInput', original);
+      await settingsPage.submit();
+      if (await appears(swal(page), 10_000)) await confirmDialog(page);
+      await settingsPage.goto();
+      await expect.soft(settingsPage.field('streetNumberInput')).toHaveValue(original);
+    } catch (error) {
+      expect
+        .soft(
+          error,
+          `could not restore streetNumberInput to "${original}" - the shared issuer ` +
+            'account is now dirty and the next run will read the wrong original.',
+        )
+        .toBeUndefined();
+    }
+  }
 
   test.fixme('the fix: confirms a personal detail that saved', async ({ page, settingsPage }) => {
     const original = await settingsPage.valueOf('streetNumberInput');

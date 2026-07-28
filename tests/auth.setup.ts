@@ -8,13 +8,14 @@ import { env } from '../utils/env';
 /**
  * Sign in once, and let every non-auth spec reuse the session.
  *
- * The suite's scarce resource is Cloudflare Turnstile: it only ever guards
- * login and OTP, it cannot be stubbed, and a burst of challenges makes
- * Cloudflare escalate to an interactive one that no test can pass. Logging in
- * per-test spends that budget on flows that are not about logging in.
+ * This originally existed to ration Cloudflare Turnstile, which guarded login
+ * and OTP and escalated to an un-automatable interactive challenge under a burst
+ * of submits. The dev environment now serves the always-passes test sitekey, so
+ * that pressure is gone - see utils/turnstile.ts.
  *
- * The session is just an accessToken in localStorage, so storageState carries
- * it and a replayed session reaches the app with no challenge at all. Only
+ * Parking the session is still worth doing, just for a smaller reason: it is
+ * only an accessToken in localStorage, storageState carries it, and replaying it
+ * saves every `app` spec a login plus an OTP round-trip. Only
  * login.spec/signup.spec/kyc.spec still drive the real login.
  */
 
@@ -26,8 +27,8 @@ import { env } from '../utils/env';
  * `waitForProfile` for how that happens.
  *
  * Watches for the refusal as well as the success, rather than waiting out one
- * timeout: a false "no" here costs a needless login, and logins are what the
- * Turnstile budget cannot afford. A refused session redirects within moments,
+ * timeout: a false "no" here costs a needless login. A refused session redirects
+ * within moments,
  * so this answers quickly either way and only spends the full wait when the app
  * is genuinely slow.
  */
@@ -47,7 +48,7 @@ async function reachesSettings(page: Page): Promise<boolean> {
   return false;
 }
 
-/** Is the parked session still good? Cheap to ask, and saves two challenges. */
+/** Is the parked session still good? Cheap to ask, and saves a login round-trip. */
 async function stateIsUsable(browser: Browser): Promise<boolean> {
   if (!fs.existsSync(ISSUER_STATE)) return false;
 
@@ -76,6 +77,13 @@ async function stateIsUsable(browser: Browser): Promise<boolean> {
  * every token and no user - the route guards read the profile, find no role,
  * and serve /forbidden on every signed-in page. The tokens look perfect in the
  * file, which makes it a thoroughly confusing way to fail.
+ *
+ * MUST be called on a page that actually fetches the profile. Login lands on
+ * `/`, and `/` never requests `GET /v2/users/{id}` - only signed-in pages like
+ * /settings do. Polling on the landing page therefore waits for something that
+ * was never asked for: `authUser` sits at the empty 43-character shell until
+ * the timeout, every time, however healthy the login was. Open a signed-in page
+ * first (see `reachesSettings`), then call this.
  */
 async function waitForProfile(page: Page): Promise<void> {
   await expect
@@ -108,15 +116,22 @@ setup('authenticate as the issuer', async ({ page, context, browser, loginPage }
   await expect
     .poll(() => page.evaluate(() => localStorage.getItem('accessToken')), { timeout: 15_000 })
     .toBeTruthy();
-  await waitForProfile(page);
 
-  // Park it only once it demonstrably works. A session that cannot open
-  // Settings would fail every `app` spec at once, and the next run would spend
-  // another login rebuilding an equally broken one.
+  // Open a signed-in page before asking for the profile, and for two reasons.
+  //
+  // It is what triggers the profile fetch at all - login leaves us on `/`,
+  // which never requests it (see waitForProfile). And it is the honest test of
+  // the session: a session that cannot open Settings would fail every `app`
+  // spec at once, and the next run would spend another login rebuilding an
+  // equally broken one. So park it only once it demonstrably works.
   expect(
     await reachesSettings(page),
     'signed in, but the session cannot reach /settings - it is not worth parking',
   ).toBe(true);
+
+  // Now the profile has been requested, redux-persist can flush it - and only
+  // then does storageState capture a session with a user in it.
+  await waitForProfile(page);
 
   await context.storageState({ path: ISSUER_STATE });
 });
